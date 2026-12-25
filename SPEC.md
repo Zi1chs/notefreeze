@@ -1,4 +1,4 @@
-# NoteFreeze — Architecture Specification (v1.0)
+# NoteFreeze — Architecture Specification (v1.1)
 
 This is the single source of truth for all modules. Every implementer MUST follow the
 contracts here exactly (names, message types, storage keys, function signatures, CSS class
@@ -25,6 +25,10 @@ Core flow:
    HTML file (auto-download toggleable; there is also a manual "Save HTML" toolbar button).
 6. Opening the exported file offline: highlighted text is clickable and opens a popup panel
    (same 10% margin layout) showing the embedded rich text. Zero network requests.
+
+Additional features (v1.1): the annotator can **hide distracting items** from a snapshot before
+or after saving — fully reversible (**Remove mode** + **Restore**, §9.7) — and the popup can
+**bulk-manage recent captures** (Select all → Delete selected / Delete all, §7).
 
 Constraints: vanilla JS/CSS/HTML only. No npm, no build step, no CDN/network dependencies,
 no frameworks. Loaded unpacked. Target Chrome ≥ 110.
@@ -241,9 +245,13 @@ Layout (theme-aware via `document.documentElement.dataset.theme`):
 3. **Theme picker**: three labeled rows — Light, Dark, Special — of round color swatches
    (background = theme bg, inner dot = accent), tooltip = theme name, active theme gets an
    accent ring. Clicking saves `sfp_theme` and applies live to the popup.
-4. **Recent captures**: up to 8 rows from `sfp_captures_index`: favicon-less title (ellipsis),
-   relative date, annotation count badge, "Open" (opens annotator tab) and "🗑" (delete record +
-   index entry, with `confirm()`). Empty state: "No captures yet."
+4. **Recent captures**: one row per entry in `sfp_captures_index`: a per-row selection checkbox,
+   favicon-less title (ellipsis), relative date, annotation count badge, "Open" (opens annotator
+   tab) and "🗑" (delete record + index entry, with `confirm()`). A **bulk-actions bar** (shown
+   whenever ≥1 capture exists) provides **Select all** (supports the indeterminate state),
+   **🗑 Delete selected** (enabled once ≥1 row is checked) and **Delete all**; both bulk deletes
+   `confirm()` and remove the matching `sfp_capture_<id>` records *and* their index entries.
+   Empty state: "No captures yet."
 5. Footer: "100% local — your data never leaves this device."
 
 ## 8. Themes — `shared/themes.css`
@@ -341,6 +349,24 @@ Wrap every text node intersecting the range in
   → `SFPExporter.download(htmlString, filename)`. Filename: slugified title (lowercase,
   `[^a-z0-9]+`→`-`, trimmed, max 60 chars, fallback `page`) + `.annotated.html`.
 - Toasts: small fixed-corner status pill in the annotator page for saved/exported/error events.
+
+### 9.7 Hide distracting items (Remove mode) & Restore
+- **Enter**: toolbar **✂️ Remove items** → `enterRemoveMode()`: shows `#sfp-removebar` (badge,
+  live "N removed" count, ↩ Undo / Cancel / ✓ Save) and an in-iframe hover overlay (outline box +
+  label) tracking the element under the cursor. Annotation clicks/selection are suspended while
+  active (`onFrameClick` early-returns when `removeMode`).
+- **Target**: `onRemoveHover` picks the element under the cursor; `canRemove(el)` guards against
+  `<html>/<body>/<head>`, the annotator's own `[data-sfp-ui]` chrome, and the capture root itself.
+- **Delete**: `onRemoveClick` → `deleteCandidate()` hides the element and pushes it on the
+  `removals` stack (count updates). **↩ Undo** pops it (re-shows the last removal).
+- **Cancel**: `cancelRemoveMode()` restores all pending removals and exits.
+- **Save**: `saveRemoveMode()` commits — each removed element is tagged `data-sfp-removed` with its
+  prior inline style stashed in `data-sfp-prevstyle`, then kept hidden (so it stays recoverable);
+  surfaces the **♻️ Restore removed** button.
+- **Restore**: `restoreRemoved()` un-hides every `[data-sfp-removed]` element and clears the markers —
+  works even after saving, because removed nodes are retained (hidden), not deleted.
+- **Export**: `SFPExporter.serializeDoc(doc, {dropRemoved:true})` strips `[data-sfp-removed]` (and all
+  `[data-sfp-ui]`) so downloaded files omit the hidden clutter while the editing snapshot keeps it.
 
 ## 10. Rich-text editor — `annotator/editor.js` + `editor.css`
 

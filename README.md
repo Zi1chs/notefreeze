@@ -13,6 +13,10 @@ usually the bulk of a captured file — text falls back to system fonts. On font
 routinely cuts the file by 70–90% (e.g. a 65 MB capture → ~4 MB). Turn it off when a page relies
 on an icon font or a typeface you specifically want preserved.
 
+**Hide distracting items** lets you click away ads, banners and other clutter from a snapshot
+before saving — reversible at any time, even after export — and the popup can bulk-manage your
+recent captures.
+
 ## Install (load unpacked)
 
 1. Open `chrome://extensions` in Chrome (version 110 or newer).
@@ -45,16 +49,22 @@ python3 icons/make_icons.py
    and a full-screen rich-text editor opens (Word-style ribbon: fonts, colors, lists,
    tables, images, links, symbols…). Write or paste your formatted notes — pasted images
    are converted to base64 automatically — then click **Save**.
-3. **Export** — Saving an annotation auto-downloads the standalone
+3. **Hide distracting items (optional)** — Click **✂️ Remove items** in the toolbar, then
+   click any element in the snapshot — ads, cookie banners, sidebars, navigation chrome — to
+   delete it (hovering highlights exactly what will go). **↩ Undo** reverts the last removal,
+   **Cancel** aborts the session, and **✓ Save** commits them. Changed your mind after saving?
+   **♻️ Restore removed** brings every removed element back.
+4. **Export** — Saving an annotation auto-downloads the standalone
    `<title>.annotated.html` file (toggle "Auto-download on save" in the annotator toolbar,
    or use the **💾 Save HTML** button at any time). Click an existing highlight to edit or
    delete its annotation.
-4. **View offline** — Open the exported file anywhere, even with networking disabled.
+5. **View offline** — Open the exported file anywhere, even with networking disabled.
    Highlighted text is clickable: a popup panel (10% margin, themed) shows the embedded
    rich-text annotation. Everything is inside that one HTML file.
 
-Recent captures (up to 20 are kept) are listed in the popup, where you can reopen or
-delete them.
+Recent captures (up to 20 are kept) are listed in the popup. Reopen or delete any one, or
+tick the checkboxes and use **Select all → Delete selected** / **Delete all** to clear them
+in bulk.
 
 ## Themes
 

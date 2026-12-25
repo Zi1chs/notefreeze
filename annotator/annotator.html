@@ -53,9 +53,21 @@
       <span>Auto-download on save</span>
     </label>
 
+    <button id="sfp-remove" class="sfp-btn sfp-btn-secondary" type="button" title="Delete distracting elements before saving to disk">✂️ Remove items</button>
+    <button id="sfp-restore" class="sfp-btn sfp-btn-secondary" type="button" hidden title="Bring back elements you removed — even after Save">♻️ Restore removed</button>
     <button id="sfp-save" class="sfp-btn sfp-btn-primary" type="button">💾 Save HTML</button>
     <button id="sfp-clear" class="sfp-btn sfp-btn-secondary" type="button">🗑 Clear all annotations</button>
   </header>
+
+  <div id="sfp-removebar" hidden>
+    <span class="sfp-rb-badge">✂️ Remove mode</span>
+    <span class="sfp-rb-text">Click any element to delete it. <kbd>Esc</kbd> cancels · <kbd>↑</kbd>/<kbd>↓</kbd> widen/narrow the selection.</span>
+    <span id="sfp-remove-count" class="sfp-rb-count">0 removed</span>
+    <span class="sfp-rb-spacer"></span>
+    <button id="sfp-remove-undo" class="sfp-btn sfp-btn-secondary" type="button" disabled>↩ Undo</button>
+    <button id="sfp-remove-cancel" class="sfp-btn sfp-btn-secondary" type="button">Cancel</button>
+    <button id="sfp-remove-save" class="sfp-btn sfp-btn-primary" type="button">✓ Save</button>
+  </div>
 
   <main id="sfp-main">
     <iframe id="sfp-frame" title="Captured page"></iframe>

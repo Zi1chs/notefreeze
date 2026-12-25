@@ -188,6 +188,63 @@ kbd {
   pointer-events: none;
 }
 
+/* ---------- Recent captures: bulk actions ---------- */
+
+.sfp-captures-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  padding: 4px 2px 7px;
+  border-bottom: 1px solid var(--sfp-border);
+}
+
+.sfp-captures-actions[hidden] { display: none; }
+
+.sfp-selall {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--sfp-text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.sfp-selall input { accent-color: var(--sfp-accent); cursor: pointer; margin: 0; }
+
+.sfp-sel-spacer { flex: 1; }
+
+.sfp-btn-sel {
+  flex: none;
+  padding: 3px 9px;
+  border: 1px solid var(--sfp-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sfp-text);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+}
+
+.sfp-btn-sel:hover:not(:disabled) { border-color: var(--sfp-danger); color: var(--sfp-danger); }
+.sfp-btn-sel:disabled { opacity: 0.45; cursor: default; }
+
+.sfp-btn-delall:hover { background: var(--sfp-danger); color: #ffffff; border-color: var(--sfp-danger); }
+
+.sfp-btn-sel:focus-visible { outline: 2px solid var(--sfp-accent); outline-offset: 2px; }
+
+.sfp-capture-check {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--sfp-accent);
+  cursor: pointer;
+}
+
 /* ---------- Recent captures ---------- */
 
 .sfp-captures {

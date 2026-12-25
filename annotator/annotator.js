@@ -14,6 +14,13 @@
   const autoDlBox = $('sfp-autodownload');
   const saveBtn = $('sfp-save');
   const clearBtn = $('sfp-clear');
+  const removeBtn = $('sfp-remove');
+  const removeBar = $('sfp-removebar');
+  const removeCountEl = $('sfp-remove-count');
+  const removeUndoBtn = $('sfp-remove-undo');
+  const removeCancelBtn = $('sfp-remove-cancel');
+  const removeSaveBtn = $('sfp-remove-save');
+  const restoreBtn = $('sfp-restore');
   const errorEl = $('sfp-error');
   const errorMsgEl = $('sfp-error-msg');
   const toastEl = $('sfp-toast');
@@ -38,6 +45,14 @@
   let editorOpen = false;
   let selDebounce = 0;
   let toastTimer = 0;
+
+  // Remove-items ("hide distracting items") mode state.
+  let removeMode = false;
+  let removals = [];          // [{el, style}] — pending (hidden) deletions, newest last
+  let removeOverlay = null;   // highlighter box injected into the iframe
+  let removeLabel = null;     // tag/size label injected into the iframe
+  let removeCandidate = null; // the element a click will delete
+  let removeDeep = null;      // deepest element last under the cursor (for ↓ narrow)
 
   // ---------- Small utils ----------
 
@@ -100,7 +115,16 @@
         'cursor: pointer; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.35); ' +
         'user-select: none; -webkit-user-select: none; }',
       '.sfp-float-btn:hover { filter: brightness(1.08); }',
-      '.sfp-float-btn:active { transform: scale(.97); }'
+      '.sfp-float-btn:active { transform: scale(.97); }',
+      // Remove-items mode: crosshair cursor + a highlighter box/label over the hovered element.
+      '.sfp-remove-active, .sfp-remove-active * { cursor: crosshair !important; }',
+      '.sfp-remove-active ::selection { background: transparent; }',
+      '.sfp-remove-box { position: fixed; z-index: 2147483646; pointer-events: none; margin: 0; ' +
+        'background: rgba(255,46,136,.16); border: 2px solid #ff2e88; border-radius: 2px; ' +
+        'box-shadow: 0 0 0 1px rgba(0,0,0,.3); transition: left .03s linear, top .03s linear, width .03s linear, height .03s linear; }',
+      '.sfp-remove-tag { position: fixed; z-index: 2147483647; pointer-events: none; margin: 0; ' +
+        'background: #ff2e88; color: #fff; font: 700 11px/1.35 ui-monospace, Consolas, monospace; ' +
+        'padding: 2px 7px; border-radius: 4px; white-space: nowrap; box-shadow: 0 2px 10px rgba(0,0,0,.45); }'
     ].join('\n');
   }
 
@@ -124,6 +148,7 @@
     dateEl.textContent = '';
     saveBtn.disabled = true;
     clearBtn.disabled = true;
+    removeBtn.disabled = true;
     document.title = 'Annotate — capture not found';
   }
 
@@ -256,6 +281,7 @@
         restoreInnerScrolls(fdoc);
       } catch (_) {}
     });
+    refreshRestoreButton(); // surface the restore button if this capture already has removed items
   }
 
   // Re-apply captured scroll offsets of inner scroll containers (recorded by the
@@ -279,7 +305,7 @@
   }
 
   function checkSelection() {
-    if (!fwin || !floatBtn || editorOpen) return;
+    if (!fwin || !floatBtn || editorOpen || removeMode) return;
     let sel = null;
     try { sel = fwin.getSelection(); } catch (_) { return; }
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !String(sel).trim()) {
@@ -529,6 +555,7 @@
   }
 
   function onFrameClick(e) {
+    if (removeMode) return; // remove-mode owns clicks while active
     const t = e.target;
     if (floatBtn && (t === floatBtn || floatBtn.contains(t))) return;
 
@@ -579,6 +606,251 @@
     record.annotations = annotations;
     await persist();
     toast('All annotations cleared');
+  }
+
+  // ---------- Remove distracting items ----------
+  // A click-to-delete mode in the spirit of Safari's "Hide Distracting Items", except
+  // it DELETES: hover highlights an element, a click removes it (reversibly), and Save
+  // commits the deletions into the capture. persist() re-serializes the live iframe, so
+  // removed nodes are gone from the stored capture and every exported file. Undo/Cancel
+  // restore wrong clicks before Save.
+
+  function removeRoot() { return fdoc && (fdoc.body || fdoc.documentElement); }
+
+  function canRemove(el) {
+    if (!el || el.nodeType !== 1 || !fdoc) return false;
+    const tag = el.tagName;
+    if (tag === 'HTML' || tag === 'BODY' || tag === 'HEAD') return false;
+    if (el.closest && el.closest('[data-sfp-ui]')) return false; // never our own overlay/button
+    const root = removeRoot();
+    return !!(root && root.contains(el) && el !== root);
+  }
+
+  function describeEl(el, r) {
+    let s = el.tagName.toLowerCase();
+    if (el.id) s += '#' + el.id;
+    else if (el.classList && el.classList.length) s += '.' + el.classList[0];
+    return s + '  ' + Math.round(r.width) + '×' + Math.round(r.height);
+  }
+
+  function positionRemoveBox(el) {
+    if (!removeOverlay || !removeLabel || !el) return;
+    const r = el.getBoundingClientRect();
+    removeOverlay.style.display = 'block';
+    removeOverlay.style.left = r.left + 'px';
+    removeOverlay.style.top = r.top + 'px';
+    removeOverlay.style.width = r.width + 'px';
+    removeOverlay.style.height = r.height + 'px';
+    removeLabel.style.display = 'block';
+    removeLabel.textContent = describeEl(el, r);
+    const vw = fdoc.documentElement.clientWidth || (fwin && fwin.innerWidth) || 800;
+    const lw = removeLabel.offsetWidth || 90;
+    let lx = Math.max(2, Math.min(r.left, vw - lw - 4));
+    let ly = r.top - 20;
+    if (ly < 2) ly = Math.min(r.top + 2, (r.bottom - 18));
+    removeLabel.style.left = lx + 'px';
+    removeLabel.style.top = ly + 'px';
+  }
+
+  function hideRemoveBox() {
+    if (removeOverlay) removeOverlay.style.display = 'none';
+    if (removeLabel) removeLabel.style.display = 'none';
+  }
+
+  function updateRemoveCount() {
+    if (removeCountEl) removeCountEl.textContent = removals.length + ' removed';
+    if (removeUndoBtn) removeUndoBtn.disabled = removals.length === 0;
+  }
+
+  function onRemoveHover(e) {
+    if (!removeMode) return;
+    const el = e.target;
+    if (!el || el === removeOverlay || el === removeLabel) return;
+    removeDeep = el;
+    if (canRemove(el)) { removeCandidate = el; positionRemoveBox(el); }
+    else { removeCandidate = null; hideRemoveBox(); }
+  }
+
+  function onRemoveClick(e) {
+    if (!removeMode) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (removeCandidate && canRemove(removeCandidate)) deleteCandidate();
+  }
+
+  function onRemoveKey(e) {
+    if (!removeMode) return;
+    const k = e.key;
+    if (k === 'Escape') { e.preventDefault(); cancelRemoveMode(); return; }
+    if (k === 'Enter') { e.preventDefault(); if (removeCandidate && canRemove(removeCandidate)) deleteCandidate(); return; }
+    if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'Z')) { e.preventDefault(); undoRemove(); return; }
+    if (k === 'ArrowUp') {
+      e.preventDefault();
+      const p = removeCandidate && removeCandidate.parentElement;
+      if (p && canRemove(p)) { removeCandidate = p; positionRemoveBox(p); }
+      return;
+    }
+    if (k === 'ArrowDown') {
+      e.preventDefault();
+      if (removeCandidate && removeDeep && removeCandidate !== removeDeep && removeCandidate.contains(removeDeep)) {
+        let child = removeDeep;
+        while (child.parentElement && child.parentElement !== removeCandidate) child = child.parentElement;
+        if (child && canRemove(child)) { removeCandidate = child; positionRemoveBox(child); }
+      }
+      return;
+    }
+  }
+
+  function deleteCandidate() {
+    const el = removeCandidate;
+    if (!canRemove(el)) return;
+    removals.push({ el: el, style: el.getAttribute('style') });
+    el.style.setProperty('display', 'none', 'important');
+    removeCandidate = null;
+    hideRemoveBox();
+    updateRemoveCount();
+  }
+
+  function restoreRemoval(rec) {
+    if (!rec || !rec.el) return;
+    if (rec.style === null) rec.el.removeAttribute('style');
+    else rec.el.setAttribute('style', rec.style);
+  }
+
+  function undoRemove() {
+    const last = removals.pop();
+    if (!last) return;
+    restoreRemoval(last);
+    updateRemoveCount();
+  }
+
+  function enterRemoveMode() {
+    if (removeMode) { cancelRemoveMode(); return; } // toolbar button toggles off = cancel
+    if (!fdoc) { toast('The capture is still loading — try again in a moment.', true); return; }
+    if (editorOpen) { toast('Finish the annotation first.', true); return; }
+    removeMode = true;
+    removals = [];
+    removeCandidate = removeDeep = null;
+    hideFloatBtn();
+    try { fwin.getSelection().removeAllRanges(); } catch (_) {}
+
+    fdoc.documentElement.classList.add('sfp-remove-active');
+    removeOverlay = fdoc.createElement('div');
+    removeOverlay.className = 'sfp-remove-box';
+    removeOverlay.setAttribute('data-sfp-ui', '');
+    removeOverlay.style.display = 'none';
+    removeLabel = fdoc.createElement('div');
+    removeLabel.className = 'sfp-remove-tag';
+    removeLabel.setAttribute('data-sfp-ui', '');
+    removeLabel.style.display = 'none';
+    const host = fdoc.body || fdoc.documentElement;
+    host.appendChild(removeOverlay);
+    host.appendChild(removeLabel);
+
+    fdoc.addEventListener('mousemove', onRemoveHover, true);
+    fdoc.addEventListener('click', onRemoveClick, true);
+    fdoc.addEventListener('keydown', onRemoveKey, true);
+    if (fwin) fwin.addEventListener('scroll', onRemoveScroll, true);
+    document.addEventListener('keydown', onRemoveKey, true);
+
+    removeBar.hidden = false;
+    removeBtn.classList.add('sfp-remove-on');
+    saveBtn.disabled = true;
+    clearBtn.disabled = true;
+    restoreBtn.disabled = true; // Restore persists; block it mid-remove so pending (untagged) hides can't leak
+    updateRemoveCount();
+    toast('Remove mode — click any element to delete it.');
+  }
+
+  function onRemoveScroll() {
+    if (removeMode && removeCandidate) positionRemoveBox(removeCandidate);
+  }
+
+  function teardownRemoveMode() {
+    removeMode = false;
+    if (fdoc) {
+      fdoc.removeEventListener('mousemove', onRemoveHover, true);
+      fdoc.removeEventListener('click', onRemoveClick, true);
+      fdoc.removeEventListener('keydown', onRemoveKey, true);
+      try { fdoc.documentElement.classList.remove('sfp-remove-active'); } catch (_) {}
+    }
+    if (fwin) fwin.removeEventListener('scroll', onRemoveScroll, true);
+    document.removeEventListener('keydown', onRemoveKey, true);
+    if (removeOverlay && removeOverlay.parentNode) removeOverlay.parentNode.removeChild(removeOverlay);
+    if (removeLabel && removeLabel.parentNode) removeLabel.parentNode.removeChild(removeLabel);
+    removeOverlay = removeLabel = removeCandidate = removeDeep = null;
+    removeBar.hidden = true;
+    removeBtn.classList.remove('sfp-remove-on');
+    saveBtn.disabled = false;
+    clearBtn.disabled = false;
+    restoreBtn.disabled = false;
+  }
+
+  function cancelRemoveMode() {
+    if (!removeMode) return;
+    for (let i = removals.length - 1; i >= 0; i--) restoreRemoval(removals[i]);
+    const n = removals.length;
+    removals = [];
+    teardownRemoveMode();
+    toast(n ? ('Cancelled — restored ' + n + ' item' + (n === 1 ? '' : 's')) : 'Remove mode off');
+  }
+
+  async function saveRemoveMode() {
+    if (!removeMode) return;
+    const n = removals.length;
+    if (!n) { teardownRemoveMode(); toast('No items removed'); return; }
+    // Commit: tag each as removed and keep it hidden in the working capture (so it can be
+    // restored later — even after Save), while persist/export strip it. Remember the
+    // element's original inline style so Restore can put it back exactly.
+    removals.forEach((rec) => {
+      try {
+        if (rec.style != null) rec.el.setAttribute('data-sfp-prevstyle', rec.style);
+        else rec.el.removeAttribute('data-sfp-prevstyle');
+        rec.el.setAttribute('data-sfp-removed', '');
+      } catch (_) {}
+    });
+    removals = [];
+    teardownRemoveMode();
+    await persist();
+    refreshRestoreButton();
+    toast('Removed ' + n + ' item' + (n === 1 ? '' : 's') + ' ✓ — hidden from saved files. “Restore removed” brings them back.');
+  }
+
+  // Removed elements that aren't themselves inside another removed element (for the count).
+  function removedTopLevel() {
+    if (!fdoc) return [];
+    return Array.from(fdoc.querySelectorAll('[data-sfp-removed]'))
+      .filter((el) => !(el.parentElement && el.parentElement.closest('[data-sfp-removed]')));
+  }
+
+  function refreshRestoreButton() {
+    if (!restoreBtn) return;
+    const n = removedTopLevel().length;
+    if (n > 0) {
+      restoreBtn.hidden = false;
+      restoreBtn.textContent = '♻️ Restore removed (' + n + ')';
+    } else {
+      restoreBtn.hidden = true;
+      restoreBtn.textContent = '♻️ Restore removed';
+    }
+  }
+
+  // Safety net for an accidental Save: bring every removed element back and re-persist.
+  async function restoreRemoved() {
+    if (!fdoc) return;
+    const els = Array.from(fdoc.querySelectorAll('[data-sfp-removed]'));
+    if (!els.length) { refreshRestoreButton(); return; }
+    const n = removedTopLevel().length;
+    els.forEach((el) => {
+      const prev = el.getAttribute('data-sfp-prevstyle');
+      if (prev === null) el.removeAttribute('style');
+      else el.setAttribute('style', prev);
+      el.removeAttribute('data-sfp-removed');
+      el.removeAttribute('data-sfp-prevstyle');
+    });
+    await persist();
+    refreshRestoreButton();
+    toast('Restored ' + n + ' removed item' + (n === 1 ? '' : 's') + ' ✓');
   }
 
   // ---------- Persistence & export ----------
@@ -651,10 +923,15 @@
 
   saveBtn.addEventListener('click', exportAndDownload);
   clearBtn.addEventListener('click', onClearAll);
+  removeBtn.addEventListener('click', enterRemoveMode);
+  removeUndoBtn.addEventListener('click', undoRemove);
+  removeCancelBtn.addEventListener('click', cancelRemoveMode);
+  removeSaveBtn.addEventListener('click', saveRemoveMode);
+  restoreBtn.addEventListener('click', restoreRemoved);
 
   // Ctrl/Cmd+S on the annotator page exports (the editor handles its own Ctrl+S while open).
   document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S') && !editorOpen) {
+    if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S') && !editorOpen && !removeMode) {
       e.preventDefault();
       exportAndDownload();
     }

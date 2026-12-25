@@ -3,7 +3,11 @@
   'use strict';
 
   const DEFAULT_THEME = 'github-light';
-  const MAX_ROWS = 8;
+
+  // Recent-captures multi-select state.
+  const selected = new Set(); // capture ids the user has ticked
+  let lastIndex = [];         // last rendered index (for re-render after Select all)
+  let shownIds = [];          // ids currently rendered
 
   // Anchor colors from SPEC §8 — used only to paint the swatches themselves,
   // so every swatch shows its own theme regardless of the active one.
@@ -34,6 +38,10 @@
   const pickerEl = $('sfp-theme-picker');
   const listEl = $('sfp-captures');
   const emptyEl = $('sfp-captures-empty');
+  const actionsEl = $('sfp-captures-actions');
+  const selallCheck = $('sfp-selall-check');
+  const delSelectedBtn = $('sfp-del-selected');
+  const delAllBtn = $('sfp-del-all');
 
   // ---------- helpers ----------
 
@@ -130,6 +138,19 @@
     const li = document.createElement('li');
     li.className = 'sfp-capture-row';
 
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.className = 'sfp-capture-check';
+    check.checked = selected.has(entry.id);
+    check.title = 'Select this capture';
+    check.setAttribute('aria-label', 'Select capture: ' + (entry.title || 'Untitled page'));
+    check.addEventListener('change', () => {
+      if (check.checked) selected.add(entry.id);
+      else selected.delete(entry.id);
+      updateSelUI();
+    });
+    li.appendChild(check);
+
     const info = document.createElement('div');
     info.className = 'sfp-capture-info';
 
@@ -181,17 +202,67 @@
 
   function renderCaptures(index) {
     const entries = Array.isArray(index) ? index : [];
+    lastIndex = entries;
+    // Drop ticks for captures that no longer exist.
+    const ids = new Set(entries.map((e) => e && e.id));
+    for (const id of Array.from(selected)) if (!ids.has(id)) selected.delete(id);
+
     listEl.textContent = '';
     emptyEl.hidden = entries.length > 0;
-    for (const entry of entries.slice(0, MAX_ROWS)) {
+    actionsEl.hidden = entries.length === 0;
+    shownIds = [];
+    for (const entry of entries) {
       listEl.appendChild(buildCaptureRow(entry));
+      shownIds.push(entry.id);
     }
-    if (entries.length > MAX_ROWS) {
-      const more = document.createElement('li');
-      more.className = 'sfp-more';
-      more.textContent = '…and ' + (entries.length - MAX_ROWS) + ' older capture' +
-        (entries.length - MAX_ROWS === 1 ? '' : 's');
-      listEl.appendChild(more);
+    updateSelUI();
+  }
+
+  function updateSelUI() {
+    const n = selected.size;
+    delSelectedBtn.disabled = n === 0;
+    delSelectedBtn.textContent = n > 0 ? ('🗑 Delete selected (' + n + ')') : '🗑 Delete selected';
+    const total = shownIds.length;
+    const sel = shownIds.filter((id) => selected.has(id)).length;
+    selallCheck.checked = total > 0 && sel === total;
+    selallCheck.indeterminate = sel > 0 && sel < total;
+  }
+
+  function toggleSelectAll() {
+    if (selallCheck.checked) shownIds.forEach((id) => selected.add(id));
+    else shownIds.forEach((id) => selected.delete(id));
+    renderCaptures(lastIndex);
+  }
+
+  async function deleteSelected() {
+    const ids = Array.from(selected);
+    if (!ids.length) return;
+    if (!confirm('Delete ' + ids.length + ' selected capture' + (ids.length === 1 ? '' : 's') + '? This cannot be undone.')) return;
+    try {
+      const data = await chrome.storage.local.get('sfp_captures_index');
+      const index = Array.isArray(data.sfp_captures_index) ? data.sfp_captures_index : [];
+      const idset = new Set(ids);
+      await chrome.storage.local.remove(ids.map((id) => 'sfp_capture_' + id));
+      await chrome.storage.local.set({ sfp_captures_index: index.filter((e) => e && !idset.has(e.id)) });
+      selected.clear();
+      await loadCaptures();
+    } catch (err) {
+      setStatus('Delete failed: ' + (err && err.message ? err.message : err), true);
+    }
+  }
+
+  async function deleteAll() {
+    try {
+      const data = await chrome.storage.local.get('sfp_captures_index');
+      const index = Array.isArray(data.sfp_captures_index) ? data.sfp_captures_index : [];
+      if (!index.length) return;
+      if (!confirm('Delete ALL ' + index.length + ' capture' + (index.length === 1 ? '' : 's') + '? This cannot be undone.')) return;
+      await chrome.storage.local.remove(index.map((e) => 'sfp_capture_' + e.id));
+      await chrome.storage.local.set({ sfp_captures_index: [] });
+      selected.clear();
+      await loadCaptures();
+    } catch (err) {
+      setStatus('Delete failed: ' + (err && err.message ? err.message : err), true);
     }
   }
 
@@ -280,6 +351,9 @@
     }
 
     captureBtn.addEventListener('click', onCaptureClick);
+    selallCheck.addEventListener('change', toggleSelectAll);
+    delSelectedBtn.addEventListener('click', deleteSelected);
+    delAllBtn.addEventListener('click', deleteAll);
 
     // Live-refresh if another surface (annotator/background) changes state while open.
     chrome.storage.onChanged.addListener((changes, area) => {

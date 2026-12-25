@@ -32,6 +32,12 @@
 
     <section class="sfp-section">
       <h2 class="sfp-section-title">Recent captures</h2>
+      <div id="sfp-captures-actions" class="sfp-captures-actions" hidden>
+        <label class="sfp-selall"><input type="checkbox" id="sfp-selall-check"><span>Select all</span></label>
+        <span class="sfp-sel-spacer"></span>
+        <button id="sfp-del-selected" class="sfp-btn-sel sfp-btn-delsel" type="button" disabled>🗑 Delete selected</button>
+        <button id="sfp-del-all" class="sfp-btn-sel sfp-btn-delall" type="button">Delete all</button>
+      </div>
       <ul id="sfp-captures" class="sfp-captures"></ul>
       <p id="sfp-captures-empty" class="sfp-empty" hidden>No captures yet.</p>
     </section>

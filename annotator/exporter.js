@@ -27,11 +27,16 @@
   /* serializeDoc                                                        */
   /* ------------------------------------------------------------------ */
 
-  function serializeDoc(iframeDoc) {
+  function serializeDoc(iframeDoc, opts) {
     const src = iframeDoc && iframeDoc.documentElement;
     if (!src) return '<!DOCTYPE html>\n<html></html>';
     const root = src.cloneNode(true);
     root.querySelectorAll('[data-sfp-ui]').forEach((n) => n.remove());
+    // Removed ("hide distracting items") elements are kept hidden in the working capture so
+    // they can be restored, but dropped entirely from every exported/standalone file.
+    if (opts && opts.dropRemoved) {
+      root.querySelectorAll('[data-sfp-removed]').forEach((n) => n.remove());
+    }
     root.querySelectorAll('.sfp-hl-pending').forEach((n) => {
       n.classList.remove('sfp-hl-pending');
       if (!n.getAttribute('class')) n.removeAttribute('class');
@@ -190,11 +195,14 @@
     const annotations = opts.annotations || {};
     const meta = opts.meta || {};
     const palette = THEMES[opts.themeId] || THEMES['github-light'];
-    const html = serializeDoc(opts.doc);
+    const html = serializeDoc(opts.doc, { dropRemoved: true });
 
-    // Defensively re-sanitize annotation HTML if the editor is available.
+    // Defensively re-sanitize annotation HTML if the editor is available. Also drop any
+    // annotation whose highlighted text was removed (its .sfp-hl span is gone from the
+    // exported doc) — otherwise the file carries dead, unreachable annotation data.
     const cleanAnns = {};
     Object.keys(annotations).forEach((key) => {
+      if (html.indexOf('data-sfp-id="' + key + '"') === -1) return;
       const a = annotations[key] || {};
       const copy = {};
       for (const k in a) copy[k] = a[k];
@@ -210,7 +218,7 @@
       .replace(/<\//g, '<\\/')
       .replace(/<!--/g, '<\\u0021--');
 
-    const block =
+    let block =
       '\n<style id="sfp-viewer-css">' + viewerCSS(palette) + '</style>' +
       '\n<script type="application/json" id="sfp-data">' + json + '</scr' + 'ipt>' +
       '\n<script id="sfp-viewer-js">' + VIEWER_JS + '</scr' + 'ipt>\n';
